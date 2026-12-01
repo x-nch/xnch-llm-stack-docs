@@ -13,10 +13,10 @@
 1. [Overview](#overview)
 2. [Hardware Requirements & VRAM Budget](#hardware-requirements--vram-budget)
 3. [Model Inventory](#model-inventory)
-4. [Four Stack Architectures](#four-stack-architectures)
+4. [Five Stack Architectures](#five-stack-architectures)
 5. [Agent Definitions](#agent-definitions)
 6. [Workflow Specifications](#workflow-specifications)
-7. [Interface Layer — Gradio 5-Tab UI](#interface-layer--gradio-5-tab-ui)
+7. [Interface Layer — Gradio 6-Tab UI](#interface-layer--gradio-6-tab-ui)
 8. [Auto Stack Switch Mechanism](#auto-stack-switch-mechanism)
 9. [RAG Setup Plan](#rag-setup-plan)
 10. [State & Session Management](#state--session-management)
@@ -31,7 +31,7 @@
 
 # 1. Overview
 
-This document describes a complete LLM stack architecture designed to run on a single NVIDIA RTX 3090 with 48 GB system RAM. The system consists of four compatible stacks, each optimized for a different workflow, unified by a Gradio web UI with an intelligent orchestrator that manages model loading/unloading, context routing, and automatic stack switching with manual confirmation.
+This document describes a complete LLM stack architecture designed to run on a single NVIDIA RTX 3090 with 48 GB system RAM. The system consists of **five compatible stacks**, each optimized for a different workflow, unified by a Gradio web UI with an intelligent orchestrator that manages model loading/unloading, context routing, and automatic stack switching with manual confirmation.
 
 ## Design Constraints
 
@@ -65,6 +65,7 @@ budget_for_weights_KV_overhead = 19 GB
 | **Stack 2** | Security-7B + UI-TARS-7B + Ornith-9B | Security 128K, others 8–16K | ~19.0 GB | ~3.0 GB |
 | **Stack 3** | Qwen3-14B only | 128K | ~12.6 GB | ~9.4 GB |
 | **Stack 4** | Ornith-9B + 1 gen model (UI-TARS OR Flux OR Wan2.1) | Ornith 16K → 64K CPU | ~10.3–16.8 GB | ~2.2–8.7 GB |
+| **Stack 5** | Qwen2.5-Coder-14B Q4_K_M | 128K | ~12.8 GB | ~6.2 GB |
 
 ---
 
@@ -78,15 +79,16 @@ All LLM models are Q4_K_M quantized GGUF format. Generative models use NF4 quant
 | Qwen3-14B | `bartowski/Qwen3-14B-GGUF` | Q4_K_M GGUF | ~9 GB | 3 |
 | UI-TARS-1.5-7B | `Mungert/UI-TARS-1.5-7B-GGUF` | Q4_K_M GGUF + mmproj | ~5.0 GB | 1, 2, 4 |
 | Qwen2.5-7B-Instruct-abliterated | `mradermacher/Qwen2.5-7B-Instruct-abliterated-i1-GGUF` | Q4_K_M GGUF | ~4.7 GB | 1, 2 |
-| Kokoro-82M (TTS, CPU) | `hexgrad/Kokoro-82M` | CPU | ~0.16 GB | 1, 2, 3, 4 |
-| Whisper-tiny (STT, CPU) | `openai/whisper-tiny` | CPU | ~0.08 GB | 1, 2, 3, 4 |
+| Qwen2.5-Coder-14B Q4_K_M | `Qwen/Qwen2.5-Coder-14B-Instruct` | Q4_K_M GGUF | ~9 GB | 5 |
+| Kokoro-82M (TTS, CPU) | `hexgrad/Kokoro-82M` | CPU | ~0.16 GB | 1, 2, 3, 4, 5 |
+| Whisper-tiny (STT, CPU) | `openai/whisper-tiny` | CPU | ~0.08 GB | 1, 2, 3, 4, 5 |
 | Flux.1-schnell (NF4, diffusers) | `black-forest-labs/FLUX.1-schnell` | NF4 transformer | ~7.8 GB GPU | 4 |
 | Wan2.1-T2V-14B (NF4, diffusers) | `Wan-AI/Wan2.1-T2V-14B` | NF4 transformer | ~10.5 GB GPU | 4 |
 | Wan2.1-T2V-1.3B (NF4, diffusers) | `Wan-AI/Wan2.1-T2V-1.3B` | NF4 transformer | ~4.0 GB GPU | 4 (alt) |
 
 ---
 
-# 4. Four Stack Architectures
+# 4. Five Stack Architectures
 
 ## Stack 1 — All-in-One: Chat + GUI + Security (2 Users Concurrent)
 
@@ -247,6 +249,30 @@ Ornith is always resident. UI-TARS and generative models load/unload one at a ti
 
 ---
 
+## Stack 5 — Qwen2.5-Coder-14B WebUI Development (1 User, No UI-TARS)
+
+**Best for:** Web UI development, code generation, HTML/CSS/JS, React/Vue components, dashboard creation
+
+### Why Qwen2.5-Coder-14B, Not Qwen2.5-Coder-32B
+
+Qwen2.5-Coder-32B Q4_K_M = ~19.8 GB weights alone — exceeds the 19 GB budget before any KV cache. Qwen2.5-Coder-14B fits comfortably with ~6 GB headroom and supports up to 128K context.
+
+### Models
+
+| Role | Model | Context | VRAM |
+|------|-------|---------|------|
+| Code Generation / WebUI Dev | Qwen2.5-Coder-14B Q4_K_M | 128K GPU | ~9 GB weights + ~3.8 GB KV |
+| TTS | Kokoro-82M | CPU | 0 VRAM |
+| STT | Whisper-tiny | CPU | 0 VRAM |
+
+### llama.cpp Flags (port 8084)
+
+```
+-m Qwen2.5-Coder-14B-Q4_K_M.gguf -c 131072 -ngl 99 --cache-type-k q4_0 --cache-type-v q4_0 -kvo -cram 8192 -b 512 --port 8084
+```
+
+---
+
 # 5. Agent Definitions
 
 ## 5.1 Supervisor Agent (Router + Stack Switcher)
@@ -288,6 +314,7 @@ Ornith is always resident. UI-TARS and generative models load/unload one at a ti
 | Security Research | "vulnerability", "exploit", "CVE" | Stack 1 or 2 | Security-7B |
 | Image Gen | "generate image", "create picture", "draw" | Stack 4 | Flux.1-schnell |
 | Video Gen | "generate video", "create video", "animate" | Stack 4 | Wan2.1-T2V-14B |
+| WebUI Dev | "create website", "build dashboard", "write HTML", "React component", "CSS" | Stack 5 | Qwen2.5-Coder-14B |
 | RAG Query | "search my docs", "find in pdf" | Any | Any (with RAG context) |
 
 **Method:** Keyword matching + semantic similarity + LLM-based classification for ambiguous cases.
@@ -418,9 +445,28 @@ Ornith is always resident. UI-TARS and generative models load/unload one at a ti
 
 **Models involved:** Wan2.1-T2V-14B NF4 or Wan2.1-T2V-1.3B NF4
 
+## W6: WebUI Development
+
+**Trigger:** User submits UI/component description in WebUI Dev tab.
+
+**Steps:**
+1. User enters description + selects framework (React/Vue/HTML/Tailwind/etc.)
+2. Supervisor classifies intent: "webui_dev"
+3. VRAM Monitor checks Qwen2.5-Coder-14B availability
+4. Load Qwen2.5-Coder-14B Q4_K_M if not running
+5. RAG search against component library / design system (if applicable)
+6. Assemble context prompt with framework specs, design tokens, best practices
+7. Send to Qwen2.5-Coder-14B (port 8084)
+8. Stream generated code to Gradio Code block
+9. Optionally render preview in embedded iframe
+10. Save conversation to persistence layer
+11. Return code + optional preview to user
+
+**Models involved:** Qwen2.5-Coder-14B (port 8084), Kokoro-82M (optional TTS), Whisper-tiny (optional STT), pgvector (RAG for code snippets/component library)
+
 ---
 
-# 7. Interface Layer — Gradio 5-Tab UI
+# 7. Interface Layer — Gradio 6-Tab UI
 
 ## 7.1 General Settings
 
@@ -433,7 +479,7 @@ Ornith is always resident. UI-TARS and generative models load/unload one at a ti
 | Theme | x-nch.com |
 | Public sharing | Disabled (`share=False`) |
 
-## 7.2 5-Tab Layout
+## 7.2 6-Tab Layout
 
 | Tab | Route To | Model | Purpose |
 |-----|----------|-------|---------|
@@ -441,7 +487,8 @@ Ornith is always resident. UI-TARS and generative models load/unload one at a ti
 | **2. Computer Use** | UI-TARS (port 8081) | UI-TARS-1.5-7B | Screenshot → action |
 | **3. Security Research** | Security (port 8082) | Qwen2.5-7B-abliterated | Security Q&A, code analysis |
 | **4. Media Gen** | Diffusers (local) | Flux.1-schnell / Wan2.1-T2V-14B | Image/video generation |
-| **5. Settings** | All models | Orchestrator | Load/unload, thresholds, stats |
+| **5. WebUI Dev** | Qwen2.5-Coder-14B (port 8084) | Qwen2.5-Coder-14B | HTML/CSS/JS, React/Vue components |
+| **6. Settings** | All models | Orchestrator | Load/unload, thresholds, stats |
 
 ## 7.3 UI Components by Tab
 
@@ -479,7 +526,19 @@ Ornith is always resident. UI-TARS and generative models load/unload one at a ti
 - `gr.Video()` — generated video output
 - `gr.Textbox()` — status (Loaded / Generating / Unloaded / Error)
 
-### Tab 5: Settings (Orchestrator)
+### Tab 5: WebUI Dev (Qwen2.5-Coder-14B)
+- `gr.Textbox()` — UI description / requirements
+- `gr.Dropdown()` — framework selection (React, Vue, Svelte, HTML/CSS/JS, Tailwind, Bootstrap)
+- `gr.Dropdown()` — component type (dashboard, landing page, form, table, modal, navbar, card, sidebar)
+- `gr.Textbox()` — color scheme / design tokens
+- `gr.File()` — upload existing code or design specs
+- `gr.Code()` — generated code output (with syntax highlighting)
+- `gr.HTML()` — live preview of generated HTML
+- `gr.Button()` — Copy to clipboard
+- `gr.Button()` — Download as files
+- `gr.Button()` — Preview in new tab
+
+### Tab 6: Settings (Orchestrator)
 - `gr.Dropdown()` — select model to load/unload
 - `gr.Slider()` — context length thresholds
 - `gr.Button()` — Start/Stop model servers
@@ -518,6 +577,7 @@ Model generates text response
 | `/security-query` | POST | Security analysis |
 | `/generate-image` | POST | Image generation |
 | `/generate-video` | POST | Video generation |
+| `/generate-webui` | POST | Web UI / code generation |
 | `/stack/switch` | POST | Manual stack switch |
 | `/stack/status` | GET | Current stack and model status |
 | `/vram/status` | GET | Real-time VRAM usage |
@@ -542,6 +602,9 @@ xnch-security --query "Check for SQL injection" --file code.py
 # Image generation
 xnch-gen-image --prompt "Cyberpunk city" --model flux-schnell
 
+# WebUI / Code generation
+xnch-llm webui "Create a dashboard with dark mode" --framework react --component dashboard --output ./my-dashboard/
+
 # Stack switch
 xnch-stack switch --stack 2
 
@@ -562,6 +625,7 @@ xnch-stack vram
 | Context Overflow | Conversation exceeds current model's context | Propose Stack 3 (Qwen3-14B, 128K) |
 | VRAM Pressure | VRAM usage > 90% | Propose unloading non-essential models |
 | Media Request | User requests image/video | Propose Stack 4 + load gen model |
+| WebUI Request | User requests code/UI generation | Propose Stack 5 (Qwen2.5-Coder-14B) |
 | Security Query | User asks security-specific question | Propose Stack 2 (Security-7B) |
 | Idle Timeout | No activity for configurable timeout | Unload non-essential models |
 
@@ -600,6 +664,8 @@ Estimated time: 5-10 seconds
 | Security-7B | 15 minutes | Security sessions may be longer |
 | Flux.1-schnell | 5 minutes | Heavy VRAM (7.8 GB); free quickly |
 | Wan2.1-T2V-14B | 5 minutes | Heaviest VRAM (10.5 GB); free immediately |
+| Qwen2.5-Coder-14B | 10 minutes | Code generation sessions may be longer |
+| Qwen2.5-Coder-14B | 10 minutes | Code generation sessions may be longer |
 
 ---
 
@@ -658,7 +724,7 @@ CREATE INDEX ON rag_documents (source_path);
 | Content Type | Chunk Size | Overlap |
 |--------------|-----------|---------|
 | General text | 512 chars | 100 chars |
-| Code (.py, .js, etc.) | 1000 chars | 200 chars |
+| Code (.py, .js, .html, .css) | 1000 chars | 200 chars |
 | PDF documents | 512 chars | 100 chars |
 | Video frame captions | 256 chars | 50 chars |
 
@@ -748,6 +814,7 @@ pip install gradio requests torch diffusers transformers bitsandbytes soundfile 
 Store in `/Users/xnch/.xnch/models/llm/`:
 - Ornith-1.5-9B Q4_K_M GGUF (~5.8 GB)
 - Qwen3-14B Q4_K_M GGUF (~9 GB)
+- Qwen2.5-Coder-14B Q4_K_M GGUF (~9 GB)
 - UI-TARS-1.5-7B Q4_K_M GGUF + mmproj (~5.0 GB)
 - Qwen2.5-7B-abliterated Q4_K_M GGUF (~4.7 GB)
 - Kokoro-82M, Whisper-tiny (CPU)
@@ -798,6 +865,13 @@ models:
     ctx: 131072
     rope_scaling: yarn
     rope_scale: 4
+  
+  qwen25_coder_14b:
+    path: /Users/xnch/.xnch/models/llm/Qwen2.5-Coder-14B-Q4_K_M.gguf
+    port: 8084
+    ctx: 131072
+    kv_type_k: q4_0
+    kv_type_v: q4_0
 ```
 
 ---
@@ -848,6 +922,17 @@ models:
 6. View result
 7. Click **Unload Model**
 
+## Workflow 6: WebUI Development (Stack 5)
+
+1. Go to **WebUI Dev** tab
+2. Select framework: React, Vue, HTML/CSS/JS, Tailwind, Bootstrap
+3. Select component type: dashboard, landing page, form, table, modal, etc.
+4. Type your UI description: "A dark mode dashboard with data table"
+5. Click **Generate Code**
+6. View generated code in code block
+7. Click **Preview** to see live rendering
+8. Click **Download** to save as project files
+
 ---
 
 # 15. Troubleshooting
@@ -858,6 +943,7 @@ models:
 | Slow generation | GPU contention | Run one model at a time; reduce batch size |
 | Whisper-tiny not transcribing | Audio format issue | Ensure WAV format, 16kHz |
 | Flux/Wan2.1 fails to load | T5-XXL on GPU | Use `enable_model_cpu_offload()` or precompute embeddings on CPU |
+| Qwen2.5-Coder-14B fails | Q4_K_M too large for context | Reduce context, enable KV offload to CPU |
 | Gradio won't start | Port 7860 in use | Change port or kill existing process |
 | Conversation history lost | Persistence path missing | Create `/Users/xnch/.xnch/data/llm-stack/conversations/` |
 
@@ -886,13 +972,14 @@ The Qwen2.5-7B-abliterated model has had refusal mechanisms removed. **Use only 
 # Implementation Readiness
 
 All architectural decisions are finalized:
-- ✅ 4 stack architectures with VRAM budgets
+- ✅ 5 stack architectures with VRAM budgets
 - ✅ Agent definitions (Supervisor, Intent Classifier, Context Analyzer, VRAM Monitor, Switch Controller)
-- ✅ 5 workflow specifications (Chat, Computer Use, Security, Image Gen, Video Gen)
-- ✅ Gradio 5-tab UI with auth, audio, file upload, SQLite persistence
+- ✅ 6 workflow specifications (Chat, Computer Use, Security, Image Gen, Video Gen, WebUI Dev)
+- ✅ Gradio 6-tab UI with auth, audio, file upload, SQLite persistence
 - ✅ Auto stack switch with manual confirmation
 - ✅ RAG setup with dual BGE+CLIP embedding, reranking, pgvector schema
 - ✅ Critical constraints (UI-TARS + Wan2.1-T2V-14B never simultaneous)
+- ✅ Qwen2.5-Coder-14B added for WebUI development (Stack 5)
 
 **Ready for implementation.**
 
