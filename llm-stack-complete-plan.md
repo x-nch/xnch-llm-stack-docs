@@ -1,10 +1,10 @@
-# LLM Stack — Complete Architecture & Implementation Plan
+# LLM Stack — Complete Build Documentation
 
-**Document Version:** 2.0  
-**Status:** Final — Ready for Implementation  
+**Document Version:** 3.0 — Build Ready  
+**Status:** Final — Implementation Approved  
 **Hardware:** NVIDIA RTX 3090 (24 GB VRAM, ~22 GB usable), 48 GB CPU RAM, Linux  
-**Mode:** Build  
 **Repository:** https://github.com/x-nch/xnch-llm-stack-docs  
+**Mode:** Build — File changes and commands permitted  
 
 ---
 
@@ -16,7 +16,7 @@
 4. [Four Stack Architectures](#four-stack-architectures)
 5. [Agent Definitions](#agent-definitions)
 6. [Workflow Specifications](#workflow-specifications)
-7. [Interface Layer](#interface-layer)
+7. [Interface Layer — Gradio 5-Tab UI](#interface-layer--gradio-5-tab-ui)
 8. [Auto Stack Switch Mechanism](#auto-stack-switch-mechanism)
 9. [RAG Setup Plan](#rag-setup-plan)
 10. [State & Session Management](#state--session-management)
@@ -93,6 +93,7 @@ All LLM models are Q4_K_M quantized GGUF format. Generative models use NF4 quant
 **Best for:** General chat, computer-use automation, security research, all in one stack
 
 ### Models Concurrent
+
 | Role | Model | Context | VRAM |
 |------|-------|---------|------|
 | Chat/RAG/VLM | Ornith-1.5-9B Q4_K_M | 64K GPU → 256K CPU offload | ~5.8 GB weights + ~2.4 GB KV |
@@ -125,6 +126,7 @@ All LLM models are Q4_K_M quantized GGUF format. Generative models use NF4 quant
 **Best for:** Security research with maximum 128K context, secondary chat/GUI
 
 ### Models Concurrent
+
 | Role | Model | Context | VRAM |
 |------|-------|---------|------|
 | Security Research | Qwen2.5-7B-Instruct-abliterated Q4_K_M | 128K GPU | ~4.7 GB weights + ~1.9 GB KV (q4_0) |
@@ -142,6 +144,16 @@ Security KV cache must be **q4_0 quantized** (`--cache-type-k q4_0 --cache-type-
 -m Qwen2.5-7B-Instruct-abliterated-Q4_K_M.gguf -c 131072 -ngl 99 --cache-type-k q4_0 --cache-type-v q4_0 -kvo -cram 4096 -b 512 --port 8080
 ```
 
+**UI-TARS (port 8081):**
+```
+-m UI-TARS-1.5-7B-q4_k.gguf --mmproj UI-TARS-1.5-7B-mmproj.gguf -c 8192 -ngl 99 -kvq q4_0 -b 512 --port 8081
+```
+
+**Ornith (port 8082):**
+```
+-m Ornith-1.5-9B-Q4_K_M.gguf -c 32768 -ngl 99 -kvq q4_0 -b 512 --port 8082
+```
+
 ---
 
 ## Stack 3 — Qwen3-14B Thinking Only (1 User, No UI-TARS)
@@ -152,6 +164,7 @@ Security KV cache must be **q4_0 quantized** (`--cache-type-k q4_0 --cache-type-
 Qwen3-32B Q4_K_M = 19.76 GB weights alone — exceeds the 19 GB budget before any KV cache. Qwen3-14B fits comfortably with ~9 GB headroom and full 128K native context.
 
 ### Models
+
 | Role | Model | Context | VRAM |
 |------|-------|---------|------|
 | Thinking/Reasoning | Qwen3-14B Q4_K_M | 128K GPU (native YaRN max) | ~9 GB weights + ~2.6 GB KV |
@@ -159,6 +172,7 @@ Qwen3-32B Q4_K_M = 19.76 GB weights alone — exceeds the 19 GB budget before an
 | STT | Whisper-tiny | CPU | 0 VRAM |
 
 ### llama.cpp Flags (port 8080)
+
 ```
 -m Qwen3-14B-Q4_K_M.gguf -c 131072 -ngl 99 --rope-scaling yarn --rope-scale 4 --yarn-orig-ctx 32768 --cache-type-k q4_0 --cache-type-v q4_0 -kvo -cram 8192 -b 512 --port 8080
 ```
@@ -173,26 +187,63 @@ Qwen3-32B Q4_K_M = 19.76 GB weights alone — exceeds the 19 GB budget before an
 Ornith is always resident. UI-TARS and generative models load/unload one at a time. **UI-TARS and Wan2.1-T2V-14B must NEVER be resident simultaneously.**
 
 ### Models
-| Role | Model | Location | VRAM | State |
-|------|-------|----------|------|-------|
-| LLM/RAG/VLM (resident) | Ornith-1.5-9B Q4_K_M | GPU | ~5.8 GB weights + ~0.5 GB KV (16K) | Always resident |
-| Computer Use (onload/offload) | UI-TARS-1.5-7B Q4_K_M | GPU | ~5.0 GB | Load/unload |
-| Image Gen (onload/offload) | Flux.1-schnell NF4 | GPU (temp) | ~7.8 GB (T5-XXL on CPU) | Load/unload |
-| Video Gen (onload/offload) | Wan2.1-T2V-14B NF4 | GPU (temp) | ~10.5 GB (UMT5-XXL on CPU) | Load/unload |
-| TTS/STT | Kokoro-82M / Whisper-tiny | CPU | 0 VRAM | CPU |
 
-### VRAM — Ornith + ONE onload model
+| Role | Model | Format | Location | VRAM | State |
+|------|-------|--------|----------|------|-------|
+| LLM / Chat / RAG / VLM (resident) | Ornith-1.5-9B | Q4_K_M GGUF | GPU | ~5.8 GB weights + ~0.5 GB KV (16K) | Always resident |
+| Computer Use (onload/offload) | UI-TARS-1.5-7B | Q4_K_M GGUF + mmproj | GPU | ~5.0 GB | Load/unload |
+| Image Gen (onload/offload) | Flux.1-schnell | NF4 transformer | GPU (temp) | ~7.8 GB (T5-XXL on CPU) | Load/unload |
+| Video Gen (onload/offload) | Wan2.1-T2V-14B | NF4 transformer | GPU (temp) | ~10.5 GB (UMT5-XXL on CPU) | Load/unload |
+| TTS / STT | Kokoro-82M / Whisper-tiny | CPU | — | 0 VRAM | CPU |
 
-| Onload Model | Total VRAM | Headroom | Feasible? |
-|-------------|------------|----------|-----------|
-| UI-TARS-7B | ~11.3 GB | ~7.7 GB | ✅ |
-| Flux.1-schnell NF4 | ~14.1 GB | ~4.9 GB | ✅ |
-| Wan2.1-T2V-1.3B NF4 | ~10.3 GB | ~8.7 GB | ✅ |
-| Wan2.1-T2V-14B NF4 | ~16.8 GB | ~2.2 GB | ⚠️ Tight |
+### VRAM — Ornith + ONE onload model at a time
 
-### Forbidden Combinations
-- UI-TARS + Wan2.1-T2V-14B: ~21.4 GB ❌
-- Flux NF4 + Wan2.1-T2V-14B: ~24.2 GB ❌
+| Onload Model | VRAM | Total | Headroom | Feasible? |
+|-------------|------|-------|----------|-----------|
+| UI-TARS-7B | ~5.0 GB | ~11.3 GB | ~7.7 GB | ✅ |
+| Flux.1-schnell NF4 | ~7.8 GB | ~14.1 GB | ~4.9 GB | ✅ |
+| Wan2.1-T2V-1.3B NF4 | ~4.0 GB | ~10.3 GB | ~8.7 GB | ✅ |
+| CogVideoX-2B NF4 | ~4.2 GB | ~10.5 GB | ~8.5 GB | ✅ |
+| Wan2.1-T2V-14B NF4 | ~10.5 GB | ~16.8 GB | ~2.2 GB | ⚠️ Tight |
+
+### Critical Rule
+
+**UI-TARS and Wan2.1-T2V-14B NF4 must NEVER be resident simultaneously.**
+
+| Combination | Total VRAM | Feasible? |
+|-------------|------------|-----------|
+| UI-TARS (~5.0 GB) + Flux NF4 (~7.8 GB) | ~18.7 GB | ✅ Barely (~1.3 GB headroom) |
+| UI-TARS (~5.0 GB) + Wan2.1-T2V-14B NF4 (~10.5 GB) | ~21.4 GB | ❌ No (exceeds ~19 GB budget) |
+| Flux NF4 (~7.8 GB) + Wan2.1-T2V-14B NF4 (~10.5 GB) | ~24.2 GB | ❌ No (exceeds 24 GB card) |
+
+### Load/Unload Workflow
+
+1. **Chat/RAG:** Ornith resident only
+2. **Computer Use:** Unload gen model → Load UI-TARS → Use → Unload UI-TARS
+3. **Image Gen:** Unload UI-TARS → Load Flux NF4 → Generate → Unload Flux
+4. **Video Gen:** Unload UI-TARS → Load Wan2.1-T2V-14B NF4 → Generate → Unload Wan2.1
+
+**Never:** UI-TARS + Wan2.1-T2V-14B resident simultaneously.
+
+### llama.cpp Flags
+
+**Ornith (resident, port 8080):**
+```
+-m Ornith-1.5-9B-Q4_K_M.gguf -c 16384 -ngl 99 -kvq q4_0 --offload-kvq -b 512 --port 8080
+```
+
+**UI-TARS (onload/offload, port 8081):**
+```
+-m UI-TARS-1.5-7B-q4_k.gguf --mmproj UI-TARS-1.5-7B-mmproj.gguf -c 8192 -ngl 99 -kvq q4_0 -b 512 --port 8081
+```
+
+### diffusers Flags (Gen Model, one at a time)
+
+- `torch_dtype=torch.float16` (3090 pre-Ampere — fp16 native, not bf16)
+- **Flux NF4:** `BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4")` on transformer; T5-XXL on CPU (`enable_model_cpu_offload()` or precompute `prompt_embeds`)
+- **Wan2.1-T2V-14B NF4:** NF4 quantization on transformer; UMT5-XXL on CPU
+- `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`
+- `del pipe; torch.cuda.empty_cache(); gc.collect()` before loading a different model
 
 ---
 
@@ -235,8 +286,8 @@ Ornith is always resident. UI-TARS and generative models load/unload one at a ti
 | Reasoning | "solve", "math", "logic" | Stack 3 | Qwen3-14B |
 | Computer Use | "click", "open", "navigate" | Stack 1 or 4 | UI-TARS |
 | Security Research | "vulnerability", "exploit", "CVE" | Stack 1 or 2 | Security-7B |
-| Image Gen | "generate image", "create picture" | Stack 4 | Flux.1-schnell |
-| Video Gen | "generate video", "animate" | Stack 4 | Wan2.1-T2V-14B |
+| Image Gen | "generate image", "create picture", "draw" | Stack 4 | Flux.1-schnell |
+| Video Gen | "generate video", "create video", "animate" | Stack 4 | Wan2.1-T2V-14B |
 | RAG Query | "search my docs", "find in pdf" | Any | Any (with RAG context) |
 
 **Method:** Keyword matching + semantic similarity + LLM-based classification for ambiguous cases.
@@ -251,19 +302,26 @@ Ornith is always resident. UI-TARS and generative models load/unload one at a ti
 - Image/video frame count
 - Expected response length
 
-**Output:** Recommended context length and whether CPU KV offload is needed.
+**Output:** Recommended context length (1K, 4K, 8K, 16K, 32K, 64K, 128K) and whether CPU KV offload is needed.
 
 ## 5.4 VRAM Monitor Agent
 
 **Role:** Real-time monitoring of GPU memory usage.
 
-**Metrics:** Total VRAM used, per-model allocation, free VRAM, KV cache size, activation spikes.
+**Metrics:** Total VRAM used, per-model VRAM allocation, free VRAM, KV cache size per model, activation memory spikes.
+
+**Output:** VRAM availability report, switch recommendations, OOM risk alerts.
 
 ## 5.5 Stack Switch Controller Agent
 
-**Role:** Executes stack transitions safely with manual confirmation.
+**Role:** Executes stack transitions safely.
 
-**Operations:** Load model, unload model, context migration, VRAM verification, rollback on failure.
+**Operations:**
+- Load model (llama-server start or diffusers load)
+- Unload model (llama-server stop or diffusers unload + `torch.cuda.empty_cache()`)
+- Context migration (save conversation state before switch)
+- VRAM verification before load
+- Rollback on failure
 
 ---
 
@@ -271,84 +329,187 @@ Ornith is always resident. UI-TARS and generative models load/unload one at a ti
 
 ## W1: General Chat with RAG
 
+**Trigger:** User sends message in Chat tab with optional document upload.
+
+**Steps:**
 1. User submits message + optional file(s)
 2. Supervisor classifies intent: "general_chat"
 3. Context Analyzer computes required context length
 4. VRAM Monitor checks available memory
-5. Supervisor selects Stack 1 (Ornith) or Stack 3 (Qwen3-14B)
-6. RAG: pgvector search with CLIP/text embeddings, retrieve top-k chunks
-7. Assemble context prompt
+5. Supervisor selects Stack 1 (Ornith) or Stack 3 (Qwen3-14B) based on reasoning needs
+6. If RAG: pgvector search with CLIP/text embeddings, retrieve top-k chunks
+7. Assemble context prompt with retrieved documents
 8. Send to target model via llama-server HTTP API
 9. Stream response to Gradio Chatbot
-10. TTS: Kokoro-82M generates WAV
-11. Save conversation to SQLite
+10. If TTS enabled: send response to Kokoro-82M (CPU), generate WAV
+11. Save conversation to persistence layer
+12. Return text + audio to user
+
+**Models involved:** Ornith-9B (default) or Qwen3-14B (reasoning), Kokoro-82M (TTS), Whisper-tiny (STT if audio input)
 
 ## W2: Computer Use Automation
 
-1. User uploads screenshot + task description
+**Trigger:** User uploads screenshot + task in Computer Use tab.
+
+**Steps:**
+1. User uploads screenshot image + task description
 2. Supervisor classifies intent: "computer_use"
 3. VRAM Monitor checks if UI-TARS is loaded
-4. If not loaded: unload gen model, load UI-TARS
-5. Send screenshot + task to UI-TARS
+4. If not loaded: unload any gen model, load UI-TARS (port 8081)
+5. Send screenshot + task to UI-TARS via llama-server
 6. Parse structured action output: `{"action": "click", "x": 150, "y": 300}`
-7. Display action to user
+7. Display action to user with reasoning
+8. User executes action manually (or via automation script)
+9. Save conversation
+
+**Models involved:** UI-TARS-7B
+
+**Constraint:** UI-TARS cannot be resident with Wan2.1-T2V-14B. If video gen model is loaded, unload it first.
 
 ## W3: Security Research
 
+**Trigger:** User submits security query + optional code/document upload.
+
+**Steps:**
 1. User submits query + optional files
 2. Supervisor classifies intent: "security_research"
 3. VRAM Monitor checks Stack 2 availability
 4. Load Security-7B model if not running
-5. RAG search against security knowledge base
-6. Send to Security-7B
-7. Stream response (abliterated mode — no refusals)
+5. RAG search against security knowledge base (CVE docs, etc.)
+6. Assemble context with retrieved security documents
+7. Send to Security-7B (port 8082)
+8. Stream response with abliterated mode (no refusals)
+9. Save conversation
+
+**Models involved:** Qwen2.5-7B-abliterated, Kokoro-82M (optional TTS)
 
 ## W4: Image Generation
 
-1. User enters prompt + selects model (Flux.1-schnell)
+**Trigger:** User submits image prompt in Media Gen tab.
+
+**Steps:**
+1. User enters prompt + selects model (Flux.1-schnell default)
 2. Supervisor classifies intent: "image_gen"
-3. VRAM Monitor checks available memory
-4. Unload conflicting model (Wan2.1-T2V-14B, UI-TARS if tight)
+3. VRAM Monitor checks available memory (~7.8 GB needed for Flux NF4)
+4. Unload any conflicting model (Wan2.1-T2V-14B, UI-TARS if tight)
 5. Load Flux.1-schnell NF4 via diffusers (T5-XXL on CPU)
-6. Generate image
-7. Display and unload model
+6. Generate image with specified steps/guidance
+7. Save image to output directory
+8. Display image in Gradio
+9. Unload model to free VRAM
+
+**Models involved:** Flux.1-schnell NF4 (GPU, temporary), Ornith (resident for chat context)
 
 ## W5: Video Generation
 
-1. User enters prompt + selects model (Wan2.1-T2V-14B)
+**Trigger:** User submits video prompt in Media Gen tab.
+
+**Steps:**
+1. User enters prompt + selects model (Wan2.1-T2V-14B or Wan2.1-T2V-1.3B)
 2. Supervisor classifies intent: "video_gen"
-3. VRAM Monitor checks memory (~10.5 GB needed)
-4. Unload UI-TARS if loaded (cannot coexist)
-5. Load Wan2.1-T2V-14B NF4 via diffusers
-6. Generate video frames, encode to MP4
-7. Display and unload model
+3. VRAM Monitor checks available memory (~10.5 GB for 14B, ~4 GB for 1.3B)
+4. Unload UI-TARS if loaded (cannot coexist with Wan2.1-T2V-14B)
+5. Load Wan2.1-T2V-14B NF4 via diffusers (UMT5-XXL on CPU)
+6. Generate video frames
+7. Encode to MP4
+8. Save video to output directory
+9. Display video in Gradio
+10. Unload model to free VRAM
+
+**Models involved:** Wan2.1-T2V-14B NF4 or Wan2.1-T2V-1.3B NF4
 
 ---
 
-# 7. Interface Layer
+# 7. Interface Layer — Gradio 5-Tab UI
 
-## 7.1 Gradio Web UI (Primary)
+## 7.1 General Settings
 
 | Setting | Value |
 |---------|-------|
 | Host | `127.0.0.1` |
 | Port | `7860` |
-| Auth | Simple username/password |
+| Authentication | Simple username/password |
 | Access | Localhost + from this Mac (LAN) |
 | Theme | x-nch.com |
-| Public sharing | Disabled |
+| Public sharing | Disabled (`share=False`) |
 
 ## 7.2 5-Tab Layout
 
 | Tab | Route To | Model | Purpose |
 |-----|----------|-------|---------|
-| **1. Chat** | Ornith (8080) | Ornith-1.5-9B | Chat, RAG, long context, audio |
-| **2. Computer Use** | UI-TARS (8081) | UI-TARS-1.5-7B | Screenshot → action |
-| **3. Security Research** | Security (8082) | Qwen2.5-7B-abliterated | Security Q&A, code analysis |
-| **4. Media Gen** | Diffusers (local) | Flux / Wan2.1 | Image/video generation |
+| **1. Chat** | Ornith (port 8080) | Ornith-1.5-9B | Chat, RAG, long context, audio |
+| **2. Computer Use** | UI-TARS (port 8081) | UI-TARS-1.5-7B | Screenshot → action |
+| **3. Security Research** | Security (port 8082) | Qwen2.5-7B-abliterated | Security Q&A, code analysis |
+| **4. Media Gen** | Diffusers (local) | Flux.1-schnell / Wan2.1-T2V-14B | Image/video generation |
 | **5. Settings** | All models | Orchestrator | Load/unload, thresholds, stats |
 
-## 7.3 REST API (Secondary)
+## 7.3 UI Components by Tab
+
+### Tab 1: Chat (Ornith)
+- `gr.Chatbot()` — conversation history (persisted)
+- `gr.Textbox()` — user message
+- `gr.File()` — upload ALL file types (RAG ingestion)
+- `gr.Audio(sources=["microphone"], type="filepath")` — voice input
+- `gr.Audio()` — spoken response (click to play, not auto)
+- `gr.Slider()` — context length (1K–128K)
+- `gr.Checkbox()` — enable thinking mode
+- `gr.Textbox()` — RAG sources/citations
+
+### Tab 2: Computer Use (UI-TARS)
+- `gr.Image()` — upload screenshot
+- `gr.Textbox()` — task description
+- `gr.Dropdown()` — action type (click/type/scroll/hotkey)
+- `gr.JSON()` — structured action output
+- `gr.Textbox()` — reasoning/explanation
+
+### Tab 3: Security Research (Qwen2.5-7B-abliterated)
+- `gr.Chatbot()` — conversation history (persisted)
+- `gr.Textbox()` — security query
+- `gr.File()` — upload code/documents (ALL types)
+- `gr.Checkbox()` — abliterated mode (no refusals)
+- `gr.Chatbot()` — security analysis response
+
+### Tab 4: Media Gen (Flux / Wan2.1 Load/Unload)
+- `gr.Textbox()` — generation prompt
+- `gr.Dropdown()` — model selection (Flux.1-schnell / Wan2.1-T2V-14B / CogVideoX-2B)
+- `gr.Slider()` — steps, guidance scale
+- `gr.Button()` — Load Model
+- `gr.Button()` — Unload Model
+- `gr.Image()` — generated image output
+- `gr.Video()` — generated video output
+- `gr.Textbox()` — status (Loaded / Generating / Unloaded / Error)
+
+### Tab 5: Settings (Orchestrator)
+- `gr.Dropdown()` — select model to load/unload
+- `gr.Slider()` — context length thresholds
+- `gr.Button()` — Start/Stop model servers
+- `gr.Button()` — Clear conversation history
+- `gr.Button()` — Purge RAG vector store
+- `gr.JSON()` — model status (Loaded/Unloaded, VRAM usage, Context size)
+- `gr.Textbox()` — system logs
+- `gr.Dataframe()` — KV cache stats per model
+
+## 7.4 Audio Pipeline
+
+### STT (Speech → Text) — CPU
+```
+User speaks into microphone
+→ gr.Audio captures WAV file
+→ Python sends file to Whisper-tiny (CPU)
+→ Whisper-tiny returns text transcript
+→ Text sent to target model
+```
+
+### TTS (Text → Speech) — CPU, Click to Play
+```
+Model generates text response
+→ User clicks play button
+→ Python sends text to Kokoro-82M (CPU)
+→ Kokoro-82M generates WAV audio
+→ gr.Audio plays the WAV
+```
+
+## 7.5 REST API (Secondary)
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
@@ -358,20 +519,33 @@ Ornith is always resident. UI-TARS and generative models load/unload one at a ti
 | `/generate-image` | POST | Image generation |
 | `/generate-video` | POST | Video generation |
 | `/stack/switch` | POST | Manual stack switch |
-| `/stack/status` | GET | Current stack status |
+| `/stack/status` | GET | Current stack and model status |
 | `/vram/status` | GET | Real-time VRAM usage |
-| `/conversation/{id}` | GET | Conversation history |
+| `/conversation/{id}` | GET | Retrieve conversation history |
 | `/rag/ingest` | POST | Ingest document to vector store |
-| `/rag/query` | POST | Semantic search |
+| `/rag/query` | POST | Semantic search in vector store |
 
-## 7.4 CLI Agent (Tertiary)
+**Authentication:** None (localhost only)
+
+## 7.6 CLI Agent (Tertiary)
 
 ```bash
+# Chat
 xnch-chat --message "Hello" --stack 1 --context 8192
+
+# Computer use
 xnch-computer-use --screenshot screen.png --task "Click submit"
-xnch-security --query "Check SQL injection" --file code.py
+
+# Security query
+xnch-security --query "Check for SQL injection" --file code.py
+
+# Image generation
 xnch-gen-image --prompt "Cyberpunk city" --model flux-schnell
+
+# Stack switch
 xnch-stack switch --stack 2
+
+# Status
 xnch-stack status
 xnch-stack vram
 ```
@@ -382,8 +556,6 @@ xnch-stack vram
 
 ## 8.1 Switch Triggers (Manual Confirmation Required)
 
-All stack switches require explicit user confirmation via Gradio dialog.
-
 | Trigger | Condition | Action |
 |---------|-----------|--------|
 | Intent Change | User switches from chat to computer-use | Propose Stack 1/4 (UI-TARS) |
@@ -391,6 +563,7 @@ All stack switches require explicit user confirmation via Gradio dialog.
 | VRAM Pressure | VRAM usage > 90% | Propose unloading non-essential models |
 | Media Request | User requests image/video | Propose Stack 4 + load gen model |
 | Security Query | User asks security-specific question | Propose Stack 2 (Security-7B) |
+| Idle Timeout | No activity for configurable timeout | Unload non-essential models |
 
 ## 8.2 Switch Confirmation Dialog
 
@@ -405,14 +578,28 @@ Estimated time: 5-10 seconds
 ## 8.3 Switch Execution Protocol
 
 1. Save current conversation state to SQLite
-2. Identify models to unload
-3. Send shutdown signal to llama-server process
-4. Wait for process termination (max 10 seconds)
-5. Run `torch.cuda.empty_cache()` for diffusers models
-6. Verify VRAM freed (poll nvidia-smi)
-7. Load target stack models
-8. Restore conversation state
-9. Return success/failure
+2. Identify models to unload (all except Ornith if staying resident)
+3. For each model to unload:
+   - Send shutdown signal to llama-server process
+   - Wait for process termination (max 10 seconds)
+   - Run `torch.cuda.empty_cache()` for diffusers models
+   - Update model status to "stopped"
+4. Verify VRAM freed (poll nvidia-smi)
+5. Load target stack models:
+   - Start llama-server for LLM models
+   - Load diffusers pipeline for gen models
+6. Restore conversation state for target stack
+7. Return success/failure to orchestrator
+
+## 8.4 Auto-Unload Timeouts
+
+| Model | Idle Timeout | Rationale |
+|-------|-------------|-----------|
+| Ornith-1.5-9B | Never (resident) | Core chat model, always available |
+| UI-TARS-7B | 10 minutes | Computer use is intermittent |
+| Security-7B | 15 minutes | Security sessions may be longer |
+| Flux.1-schnell | 5 minutes | Heavy VRAM (7.8 GB); free quickly |
+| Wan2.1-T2V-14B | 5 minutes | Heaviest VRAM (10.5 GB); free immediately |
 
 ---
 
@@ -439,7 +626,7 @@ Retrieval: Query → Dual Embed → Dual Search → Rerank → Top-K → Context
 3. Merge results from both indexes
 4. Cross-encoder reranks combined results
 5. Return Top-K (5–8)
-6. Assemble context for LLM
+6. Context assembled → sent to LLM
 
 ## 9.3 pgvector Schema
 
@@ -447,7 +634,7 @@ Retrieval: Query → Dual Embed → Dual Search → Rerank → Top-K → Context
 CREATE TABLE rag_documents (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     content TEXT,
-    doc_type TEXT,           -- 'text', 'image', 'video-frame'
+    doc_type TEXT,
     source_path TEXT,
     doc_id TEXT,
     chunk_index INTEGER,
@@ -463,6 +650,7 @@ CREATE INDEX ON rag_documents USING hnsw (embedding_bge vector_cosine_ops);
 CREATE INDEX ON rag_documents USING hnsw (embedding_clip vector_cosine_ops);
 CREATE INDEX ON rag_documents (doc_type);
 CREATE INDEX ON rag_documents (doc_id);
+CREATE INDEX ON rag_documents (source_path);
 ```
 
 ## 9.4 Chunk Sizes
@@ -470,7 +658,7 @@ CREATE INDEX ON rag_documents (doc_id);
 | Content Type | Chunk Size | Overlap |
 |--------------|-----------|---------|
 | General text | 512 chars | 100 chars |
-| Code | 1000 chars | 200 chars |
+| Code (.py, .js, etc.) | 1000 chars | 200 chars |
 | PDF documents | 512 chars | 100 chars |
 | Video frame captions | 256 chars | 50 chars |
 
@@ -512,13 +700,13 @@ CREATE INDEX ON rag_documents (doc_id);
 
 | Error | Detection | Fallback |
 |-------|-----------|----------|
-| CUDA OOM | llama-server error | Unload non-essential model, reduce context, retry |
-| Model load failure | Exit code ≠ 0 | Alert user, suggest alternative stack |
+| CUDA OOM | llama-server error / nvidia-smi check | Unload non-essential model, reduce context, retry |
+| Model load failure | Process exit code ≠ 0 | Alert user, suggest alternative stack |
 | VRAM > 95% | VRAM Monitor alert | Auto-unload gen model, reduce Ornith context |
-| RAG empty result | 0 rows returned | Proceed without RAG context |
+| RAG empty result | pgvector returns 0 rows | Proceed without RAG context, inform user |
 | Audio input failure | Whisper-tiny error | Fall back to text-only input |
-| TTS failure | Kokoro error | Return text-only |
-| Stack switch timeout | Process doesn't terminate in 10s | Force kill, retry load |
+| TTS failure | Kokoro-82M error | Return text-only, log error |
+| Stack switch timeout | Process doesn't terminate in 10s | Force kill process, retry load |
 
 ---
 
@@ -527,9 +715,14 @@ CREATE INDEX ON rag_documents (doc_id);
 ## Phase 1: System Preparation
 
 ```bash
-nvidia-smi          # Verify GPU
-free -h             # Verify 48 GB RAM
-psql -c "SELECT extname FROM pg_extension WHERE extname='pgvector';"  # Verify pgvector
+# Verify GPU
+nvidia-smi
+
+# Verify CPU RAM
+free -h
+
+# Verify pgvector is running
+psql -c "SELECT extname FROM pg_extension WHERE extname='pgvector';"
 ```
 
 ## Phase 2: Build llama.cpp with CUDA
@@ -539,6 +732,8 @@ git clone https://github.com/ggerganov/llama.cpp
 cd llama.cpp
 make LLAMA_CUDA=1
 ```
+
+Verify `llama-server` binary works with `--ngl 99` (full GPU offload).
 
 ## Phase 3: Python Environment
 
@@ -609,53 +804,82 @@ models:
 
 # 14. Usage Workflows
 
-## Chat with RAG (Stack 1 or 4)
+## Workflow 1: Chat with Document RAG (Stack 1 or 4)
+
 1. Open Gradio at `http://127.0.0.1:7860`
-2. Chat tab → Upload PDF/text → Type question
-3. Model responds with cited sources
-4. Click audio output to hear response
+2. Go to **Chat** tab
+3. Upload a PDF or text file
+4. Type your question
+5. Model responds with cited sources
+6. Optionally click audio output to hear response
 
-## Computer Use (Stack 1, 2, or 4)
-1. Computer Use tab → Upload screenshot → Type task
-2. Model returns structured action JSON
-3. Execute action manually or via automation
+## Workflow 2: Computer Use Automation (Stack 1, 2, or 4)
 
-## Security Research (Stack 1 or 2)
-1. Security Research tab → Upload code → Type query
-2. Model analyzes with abliterated mode (no refusals)
-3. Returns findings with remediation steps
+1. Go to **Computer Use** tab
+2. Upload a screenshot of your desktop
+3. Type task: "Click the submit button"
+4. Model returns JSON: `{"action": "click", "x": 150, "y": 300}`
+5. Execute action manually or via automation script
 
-## Image Generation (Stack 4)
-1. Media Gen tab → Select Flux.1-schnell → Type prompt
-2. Click Load Model → Generate → View result
-3. Click Unload Model before switching models
+## Workflow 3: Security Research (Stack 1 or 2)
 
-## Video Generation (Stack 4)
-1. Media Gen tab → Select Wan2.1-T2V-14B → Type prompt
-2. Click Load Model (ensure UI-TARS unloaded first)
-3. Generate → View MP4 → Unload model
+1. Go to **Security Research** tab
+2. Upload code or configuration file
+3. Type security question: "Is there an SQL injection vulnerability?"
+4. Model analyzes and returns findings with remediation steps
+
+## Workflow 4: Image Generation (Stack 4)
+
+1. Go to **Media Gen** tab
+2. Select model: Flux.1-schnell
+3. Type prompt: "A cyberpunk cityscape at night"
+4. Click **Load Model** (wait for VRAM allocation)
+5. Click **Generate**
+6. View result
+7. Click **Unload Model** before switching to video
+
+## Workflow 5: Video Generation (Stack 4)
+
+1. Go to **Media Gen** tab
+2. Select model: Wan2.1-T2V-14B
+3. Type prompt: "A drone flying over a forest"
+4. Click **Load Model** (ensure UI-TARS is unloaded first)
+5. Click **Generate**
+6. View result
+7. Click **Unload Model**
 
 ---
 
 # 15. Troubleshooting
 
-| Issue | Cause | Fix |
-|-------|-------|-----|
+| Issue | Likely Cause | Fix |
+|-------|-------------|-----|
 | CUDA OOM | Too many models resident | Unload unused models; reduce context |
-| Slow generation | GPU contention | Run one model at a time |
-| Whisper-tiny fails | Audio format | Ensure WAV, 16kHz |
-| Flux/Wan2.1 fails | T5-XXL on GPU | Use CPU offload for text encoder |
-| Gradio won't start | Port 7860 in use | Kill existing process or change port |
-| History lost | Persistence path missing | Create conversations directory |
+| Slow generation | GPU contention | Run one model at a time; reduce batch size |
+| Whisper-tiny not transcribing | Audio format issue | Ensure WAV format, 16kHz |
+| Flux/Wan2.1 fails to load | T5-XXL on GPU | Use `enable_model_cpu_offload()` or precompute embeddings on CPU |
+| Gradio won't start | Port 7860 in use | Change port or kill existing process |
+| Conversation history lost | Persistence path missing | Create `/Users/xnch/.xnch/data/llm-stack/conversations/` |
 
 ---
 
 # 16. Safety & Compliance
 
-- **Abliterated models** have no safety refusals. Use only on systems you own or have explicit written authorization to test.
-- All processing is local; no data sent to external APIs.
-- Monitor GPU temperature during sustained load.
-- Respect the 3 GB VRAM headroom reserve to prevent system instability.
+## Abliterated Security Model
+
+The Qwen2.5-7B-abliterated model has had refusal mechanisms removed. **Use only on systems you own or have explicit written authorization to test** (red teaming, bug bounty, authorized research). Do not use to generate exploits for unauthorized targets.
+
+## Data Privacy
+
+- All processing is local (no data sent to external APIs)
+- Conversation history stored locally on your machine
+- Uploaded files processed locally; not transmitted externally
+
+## Hardware Safety
+
+- Monitor GPU temperature during long generation sessions
+- Ensure adequate ventilation for sustained RTX 3090 load
+- VRAM over-allocation can cause system instability; respect the 3 GB headroom reserve
 
 ---
 
@@ -664,10 +888,14 @@ models:
 All architectural decisions are finalized:
 - ✅ 4 stack architectures with VRAM budgets
 - ✅ Agent definitions (Supervisor, Intent Classifier, Context Analyzer, VRAM Monitor, Switch Controller)
-- ✅ 5 workflow specifications
+- ✅ 5 workflow specifications (Chat, Computer Use, Security, Image Gen, Video Gen)
 - ✅ Gradio 5-tab UI with auth, audio, file upload, SQLite persistence
 - ✅ Auto stack switch with manual confirmation
 - ✅ RAG setup with dual BGE+CLIP embedding, reranking, pgvector schema
-- ✅ Critical constraints documented
+- ✅ Critical constraints (UI-TARS + Wan2.1-T2V-14B never simultaneous)
 
-**Ready for implementation upon final approval.**
+**Ready for implementation.**
+
+---
+
+**End of document.**
