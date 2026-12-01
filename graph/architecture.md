@@ -1,59 +1,53 @@
-# System Architecture — RTX 3090 LLM Stack
+# Architecture — RTX 3090 LLM Stack
 
 ```mermaid
 graph TB
-    %% Client Layer
     subgraph Client ["Client Layer"]
-        G[Gradio UI<br/>port 7860<br/>localhost only]
+        G[Gradio UI port 7860]
         R[REST API]
         C[CLI Agent]
     end
 
-    %% Orchestration Layer
     subgraph Orchestrator ["Orchestration Layer"]
-        S[Supervisor Agent<br/>Router + Switcher]
+        S[Supervisor Agent]
         IC[Intent Classifier]
         CA[Context Analyzer]
         VM[VRAM Monitor]
         SC[Stack Switch Controller]
     end
 
-    %% Stacks
-    subgraph S1 ["Stack 1 — All-in-One (2 users)"]
-        O1[Ornith-1.5-9B<br/>port 8080<br/>~5.8 GB]
-        U1[UI-TARS-1.5-7B<br/>port 8081<br/>~5.0 GB]
-        SE1[Security-7B<br/>port 8082<br/>~4.7 GB]
+    subgraph S1 ["Stack 1: All-in-One (2 users)"]
+        O1[Ornith-1.5-9B port 8080 ~5.8 GB]
+        U1[UI-TARS-1.5-7B port 8081 ~5.0 GB]
+        SE1[Security-7B port 8082 ~4.7 GB]
     end
 
-    subgraph S2 ["Stack 2 — Max Security (1 user)"]
-        SE2[Security-7B<br/>port 8080<br/>128K context<br/>~4.7 GB]
-        U2[UI-TARS-1.5-7B<br/>port 8081<br/>~5.0 GB]
-        O2[Ornith-1.5-9B<br/>port 8082<br/>~5.8 GB]
+    subgraph S2 ["Stack 2: Max Security (1 user)"]
+        SE2[Security-7B port 8080 ~4.7 GB]
+        U2[UI-TARS-1.5-7B port 8081 ~5.0 GB]
+        O2[Ornith-1.5-9B port 8082 ~5.8 GB]
     end
 
-    subgraph S3 ["Stack 3 — Thinking Only (1 user)"]
-        Q3[Qwen3-14B<br/>port 8080<br/>128K context<br/>~9.0 GB]
+    subgraph S3 ["Stack 3: Thinking Only (1 user)"]
+        Q3[Qwen3-14B port 8080 ~9.0 GB]
     end
 
-    subgraph S4 ["Stack 4 — Media Gen (1 user)"]
-        O4[Ornith-1.5-9B<br/>resident<br/>~5.8 GB]
-        U4[UI-TARS-1.5-7B<br/>onload/offload<br/>~5.0 GB]
-        F4[Flux.1-schnell<br/>NF4 load/unload<br/>~7.8 GB]
-        W4[Wan2.1-T2V-14B<br/>NF4 load/unload<br/>~10.5 GB]
+    subgraph S4 ["Stack 4: Media Gen (1 user)"]
+        O4[Ornith-1.5-9B resident ~5.8 GB]
+        U4[UI-TARS-1.5-7B onload/offload ~5.0 GB]
+        F4[Flux.1-schnell NF4 onload/offload ~7.8 GB]
+        W4[Wan2.1-T2V-14B NF4 onload/offload ~10.5 GB]
     end
 
-    %% CPU Audio
-    subgraph Audio ["CPU Audio (all stacks)"]
-        K[Kokoro-82M<br/>TTS<br/>~0.16 GB RAM]
-        W[Whisper-tiny<br/>STT<br/>~0.08 GB RAM]
+    subgraph Audio ["CPU Audio all stacks"]
+        K[Kokoro-82M TTS ~0.16 GB]
+        W[Whisper-tiny STT ~0.08 GB]
     end
 
-    %% RAG
     subgraph RAG ["RAG Pipeline"]
-        PG[pgvector<br/>PostgreSQL<br/>BGE + CLIP embeddings]
+        PG[pgvector PostgreSQL BGE + CLIP]
     end
 
-    %% Connections
     G --> S
     R --> S
     C --> S
@@ -110,32 +104,15 @@ graph TB
     O4 --> W
     O4 --> PG
 
-    classDef stack1 fill:#e1f5fe,stroke:#01579b,stroke-width:2px
-    classDef stack2 fill:#fff3e0,stroke:#e65100,stroke-width:2px
-    classDef stack3 fill:#f3e5f5,stroke:#4a148c,stroke-width:2px
-    classDef stack4 fill:#e8f5e9,stroke:#1b5e20,stroke-width:2px
-    classDef audio fill:#ffebee,stroke:#b71c1c,stroke-width:2px
+    classDef stack fill:#f1f8e9,stroke:#33691e,stroke-width:2px
+    classDef model fill:#fff3e0,stroke:#e65100,stroke-width:2px
+    classDef agent fill:#e1f5fe,stroke:#01579b,stroke-width:2px
+    classDef audio fill:#fce4ec,stroke:#880e4f,stroke-width:2px
     classDef rag fill:#eceff1,stroke:#37474f,stroke-width:2px
 
-    class O1,U1,SE1 stack1
-    class SE2,U2,O2 stack2
-    class Q3 stack3
-    class O4,U4,F4,W4 stack4
-    class K,W audio
+    class S1,S2,S3,S4 stack
+    class O1,U1,SE1,SE2,U2,O2,Q3,S4_O,S4_U,S4_F,S4_W model
+    class S1_K,S1_W,S2_K,S2_W,S3_K,S3_W,S4_K,S4_W2 audio
+    class S,SUP,IC,CA,VM,SC agent
     class PG rag
-```
-
----
-
-## Stack VRAM Comparison
-
-```mermaid
-bar
-    title VRAM Usage per Stack (GB)
-    x-axis Stack
-    y-axis VRAM GB
-    "Stack 1: All-in-One" : 18.3
-    "Stack 2: Max Security" : 19.0
-    "Stack 3: Thinking Only" : 12.6
-    "Stack 4: Media Gen" : 14.1
 ```
