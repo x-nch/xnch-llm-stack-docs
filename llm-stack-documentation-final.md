@@ -1,10 +1,12 @@
+> **ARCHIVED / SUPERSEDED**: Retained for history only. **Canonical spec:** [`llm-stack-complete-plan.md`](./llm-stack-complete-plan.md). This v1.0 file reflects an older 4-stack draft and contains unresolved confirmation items; do not implement from it.
+
 # LLM Stack Documentation — RTX 3090 (24 GB VRAM, 48 GB CPU RAM)
 
-**Version:** 1.0 — Final  
+**Version:** 1.0 — Final (Archived)
 **Hardware:** NVIDIA RTX 3090 (~22 GB usable VRAM after driver reservation)  
 **System RAM:** 48 GB  
 **Constraint:** ~3 GB headroom reserve per stack (~19 GB available for weights + KV + overhead)  
-**Mode:** Build  
+**Mode:** Reference only
 
 ---
 

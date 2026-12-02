@@ -1,7 +1,7 @@
 # LLM Stack — Complete Build Documentation
 
-**Document Version:** 3.0 — Build Ready  
-**Status:** Final — Implementation Approved  
+**Document Version:** 3.1 — Spec Ready (Implementation Pending)
+**Status:** Canonical spec; implementation artifacts/VRAM measurements required before build sign-off
 **Hardware:** NVIDIA RTX 3090 (24 GB VRAM, ~22 GB usable), 48 GB CPU RAM, Linux  
 **Repository:** https://github.com/x-nch/xnch-llm-stack-docs  
 **Mode:** Build — File changes and commands permitted  
@@ -40,7 +40,7 @@ This document describes a complete LLM stack architecture designed to run on a s
 | GPU VRAM | ~22 GB usable (24 GB total minus driver reservation) |
 | System RAM | 48 GB |
 | Headroom reserve | 3 GB per stack (~19 GB available for weights + KV + overhead) |
-| Max concurrent users | 2 (Stack 1 only) |
+| Max concurrent users | 2 (Stack 1 only, with explicit queueing/KV policy; validate before enabling) |
 | OS | Linux |
 | Network | Localhost + from this Mac (LAN) |
 | Auth | Simple username/password |
@@ -200,13 +200,15 @@ Ornith is always resident. UI-TARS and generative models load/unload one at a ti
 
 ### VRAM — Ornith + ONE onload model at a time
 
-| Onload Model | VRAM | Total | Headroom | Feasible? |
-|-------------|------|-------|----------|-----------|
-| UI-TARS-7B | ~5.0 GB | ~11.3 GB | ~7.7 GB | ✅ |
-| Flux.1-schnell NF4 | ~7.8 GB | ~14.1 GB | ~4.9 GB | ✅ |
-| Wan2.1-T2V-1.3B NF4 | ~4.0 GB | ~10.3 GB | ~8.7 GB | ✅ |
-| CogVideoX-2B NF4 | ~4.2 GB | ~10.5 GB | ~8.5 GB | ✅ |
-| Wan2.1-T2V-14B NF4 | ~10.5 GB | ~16.8 GB | ~2.2 GB | ⚠️ Tight |
+> **Supported default** means >=3 GB headroom after measured peak. Values below are estimates; validate with the VRAM test matrix before enabling.
+
+| Onload Model | VRAM | Total | Headroom | Status |
+|-------------|------|-------|----------|--------|
+| UI-TARS-7B | ~5.0 GB | ~11.3 GB | ~7.7 GB | ✅ Supported (estimate) |
+| Flux.1-schnell NF4 | ~7.8 GB | ~14.1 GB | ~4.9 GB | ✅ Supported (estimate) |
+| Wan2.1-T2V-1.3B NF4 | ~4.0 GB | ~10.3 GB | ~8.7 GB | ✅ Supported (estimate) |
+| CogVideoX-2B NF4 | ~4.2 GB | ~10.5 GB | ~8.5 GB | ✅ Supported (estimate) |
+| Wan2.1-T2V-14B NF4 | ~10.5 GB | ~16.8 GB | ~2.2 GB | ⚠️ Experimental/tight (<3 GB reserve) |
 
 ### Critical Rule
 
@@ -214,7 +216,7 @@ Ornith is always resident. UI-TARS and generative models load/unload one at a ti
 
 | Combination | Total VRAM | Feasible? |
 |-------------|------------|-----------|
-| UI-TARS (~5.0 GB) + Flux NF4 (~7.8 GB) | ~18.7 GB | ✅ Barely (~1.3 GB headroom) |
+| UI-TARS (~5.0 GB) + Flux NF4 (~7.8 GB) | ~18.7 GB | ⚠️ Experimental only (~1.3 GB headroom; below 3 GB reserve, not supported default) |
 | UI-TARS (~5.0 GB) + Wan2.1-T2V-14B NF4 (~10.5 GB) | ~21.4 GB | ❌ No (exceeds ~19 GB budget) |
 | Flux NF4 (~7.8 GB) + Wan2.1-T2V-14B NF4 (~10.5 GB) | ~24.2 GB | ❌ No (exceeds 24 GB card) |
 
@@ -585,7 +587,7 @@ Model generates text response
 | `/rag/ingest` | POST | Ingest document to vector store |
 | `/rag/query` | POST | Semantic search in vector store |
 
-**Authentication:** None (localhost only)
+**Authentication:** Same auth as Gradio (username/password or token). Default bind `127.0.0.1`; LAN access requires explicit opt-in, strong auth, and no public sharing. Apply file-type/size limits and sandbox parsing/preview for uploads.
 
 ## 7.6 CLI Agent (Tertiary)
 
@@ -642,7 +644,7 @@ Estimated time: 5-10 seconds
 ## 8.3 Switch Execution Protocol
 
 1. Save current conversation state to SQLite
-2. Identify models to unload (all except Ornith if staying resident)
+2. Identify models to unload. Preserve a model only when it remains resident in the target stack/state (Ornith in Stack 1/2/4 states where resident; no implicit preservation in Stack 3/5).
 3. For each model to unload:
    - Send shutdown signal to llama-server process
    - Wait for process termination (max 10 seconds)
@@ -665,11 +667,21 @@ Estimated time: 5-10 seconds
 | Flux.1-schnell | 5 minutes | Heavy VRAM (7.8 GB); free quickly |
 | Wan2.1-T2V-14B | 5 minutes | Heaviest VRAM (10.5 GB); free immediately |
 | Qwen2.5-Coder-14B | 10 minutes | Code generation sessions may be longer |
-| Qwen2.5-Coder-14B | 10 minutes | Code generation sessions may be longer |
 
 ---
 
 # 9. RAG Setup Plan
+
+## 9.0 Required RAG Models (pin exact versions/licenses)
+
+| Component | Default | Size/Runtime | Notes |
+|-----------|---------|--------------|-------|
+| Text embedding | `BAAI/bge-small-en-v1.5` | ~133M, CPU/GPU optional | 384-dim; pin revision and license |
+| Image/text multimodal embedding | `openai/clip-vit-base-patch32` or equivalent local CLIP | ~600M, GPU preferred | 512-dim; pin revision |
+| Reranker | `cross-encoder/ms-marco-MiniLM-L-6-v2` (or better, measure latency) | CPU/GPU optional | Required for merged BGE+CLIP results |
+| PDF/parser tooling | `pypdf`/`pdfplumber`/`unstructured` (selected by build) | CPU | Enforce MIME allowlist, max size, sandbox |
+
+> Implementation must record model IDs, revisions, licenses, and checksums in `config/rag.yaml`/lockfile.
 
 ## 9.1 Architecture
 
@@ -734,6 +746,14 @@ CREATE INDEX ON rag_documents (source_path);
 
 **Why:** More efficient than fixed fps; captures scene transitions for better video understanding.
 
+## 9.6 Ingestion & Retrieval Controls
+
+- **MIME allowlist & size limits**: explicitly configure allowed file types; reject unknown/binary executables; set max upload size and page/frame limits.
+- **Sandboxing**: parse uploads in isolated worker; never execute uploaded code/docs.
+- **Lifecycle**: support dedupe by content hash, update/delete by `doc_id`, and provenance (source path, page/timestamp, chunk index).
+- **Prompt-injection defense**: treat retrieved content as untrusted data; strip/label citations; do not let RAG text override system/tool policies.
+- **Evaluation**: track hit@k/MRR, citation accuracy, and latency before sign-off.
+
 ---
 
 # 10. State & Session Management
@@ -754,7 +774,7 @@ CREATE INDEX ON rag_documents (source_path);
 }
 ```
 
-**Persistence:** SQLite database at `/Users/xnch/.xnch/data/llm-stack/conversations.db`
+**Persistence:** SQLite database at `${DATA_DIR}/conversations.db` (default `./data/conversations.db`). Avoid hardcoded user paths.
 
 **Auto-save:** After each turn  
 **Auto-load:** On session start (stack-specific)  
@@ -777,6 +797,8 @@ CREATE INDEX ON rag_documents (source_path);
 ---
 
 # 12. Installation Order
+
+> **Repo gap note**: this repo currently contains docs only. Before claiming build-ready, add implementation artifacts (`app/`, `config/`, `scripts/`, `db/`, dependency lock, tests).
 
 ## Phase 1: System Preparation
 
@@ -811,7 +833,7 @@ pip install gradio requests torch diffusers transformers bitsandbytes soundfile 
 
 ## Phase 4: Download Model Weights
 
-Store in `/Users/xnch/.xnch/models/llm/`:
+Store in `${MODEL_DIR}` (default `./models/`):
 - Ornith-1.5-9B Q4_K_M GGUF (~5.8 GB)
 - Qwen3-14B Q4_K_M GGUF (~9 GB)
 - Qwen2.5-Coder-14B Q4_K_M GGUF (~9 GB)
@@ -836,42 +858,54 @@ python gradio_app.py
 # 13. Configuration Reference
 
 ```yaml
+# Canonical runtime config shape. Paths/ports/bind are env-overridable.
+env:
+  MODEL_DIR: ${MODEL_DIR:-./models}
+  DATA_DIR: ${DATA_DIR:-./data}
+  BIND_HOST: ${BIND_HOST:-127.0.0.1}
+  GRADIO_PORT: ${GRADIO_PORT:-7860}
+  AUTH_REQUIRED: true
+
 models:
   ornith:
-    path: /Users/xnch/.xnch/models/llm/Ornith-1.5-9B-Q4_K_M.gguf
+    path: ${MODEL_DIR}/Ornith-1.5-9B-Q4_K_M.gguf
     port: 8080
     ctx: 131072
     ngl: 99
     kvq: q4_0
     offload_kvq: true
-  
+
   uitars:
-    path: /Users/xnch/.xnch/models/llm/UI-TARS-1.5-7B-q4_k.gguf
-    mmproj: /Users/xnch/.xnch/models/llm/UI-TARS-1.5-7B-mmproj.gguf
+    path: ${MODEL_DIR}/UI-TARS-1.5-7B-q4_k.gguf
+    mmproj: ${MODEL_DIR}/UI-TARS-1.5-7B-mmproj.gguf
     port: 8081
     ctx: 8192
     ngl: 99
-  
+
   security:
-    path: /Users/xnch/.xnch/models/llm/Qwen2.5-7B-Instruct-abliterated-Q4_K_M.gguf
+    path: ${MODEL_DIR}/Qwen2.5-7B-Instruct-abliterated-Q4_K_M.gguf
     port: 8082
     ctx: 131072
     kv_type_k: q4_0
     kv_type_v: q4_0
-  
+
   qwen3_14b:
-    path: /Users/xnch/.xnch/models/llm/Qwen3-14B-Q4_K_M.gguf
+    path: ${MODEL_DIR}/Qwen3-14B-Q4_K_M.gguf
     port: 8083
     ctx: 131072
-    rope_scaling: yarn
-    rope_scale: 4
-  
+    # Verify RoPE/YaRN flags against the exact GGUF metadata before enabling:
+    # rope_scaling: yarn
+    # rope_scale: 4
+    # yarn_orig_ctx: 32768
+
   qwen25_coder_14b:
-    path: /Users/xnch/.xnch/models/llm/Qwen2.5-Coder-14B-Q4_K_M.gguf
+    path: ${MODEL_DIR}/Qwen2.5-Coder-14B-Q4_K_M.gguf
     port: 8084
     ctx: 131072
     kv_type_k: q4_0
     kv_type_v: q4_0
+
+# Stacks are mutually exclusive at runtime; port reuse across stacks is allowed only when the previous stack is fully stopped.
 ```
 
 ---
@@ -944,12 +978,19 @@ models:
 | Whisper-tiny not transcribing | Audio format issue | Ensure WAV format, 16kHz |
 | Flux/Wan2.1 fails to load | T5-XXL on GPU | Use `enable_model_cpu_offload()` or precompute embeddings on CPU |
 | Qwen2.5-Coder-14B fails | Q4_K_M too large for context | Reduce context, enable KV offload to CPU |
-| Gradio won't start | Port 7860 in use | Change port or kill existing process |
-| Conversation history lost | Persistence path missing | Create `/Users/xnch/.xnch/data/llm-stack/conversations/` |
+| Gradio won't start | Port 7860 in use | Change `GRADIO_PORT` or kill existing process |
+| Conversation history lost | Persistence path missing | Create `${DATA_DIR}` (default `./data/`) and ensure write permissions |
 
 ---
 
 # 16. Safety & Compliance
+
+## Network & API Hardening
+
+- Bind Gradio/REST to `127.0.0.1` by default; LAN exposure is explicit opt-in only.
+- Require auth on all UI/API endpoints; no unauthenticated REST on LAN.
+- Disable public sharing/tunnels by default; log auth failures and admin actions.
+- Enforce upload MIME allowlist, max size, parser sandboxing, and quarantine for failures.
 
 ## Abliterated Security Model
 
@@ -957,9 +998,10 @@ The Qwen2.5-7B-abliterated model has had refusal mechanisms removed. **Use only 
 
 ## Data Privacy
 
-- All processing is local (no data sent to external APIs)
-- Conversation history stored locally on your machine
-- Uploaded files processed locally; not transmitted externally
+- All processing is local by default (no data sent to external APIs unless explicitly configured).
+- Conversation history stored locally; define retention, deletion, and backup policy.
+- Uploaded files processed locally; not transmitted externally.
+- Redact secrets/tokens from logs; avoid storing raw credentials in config.
 
 ## Hardware Safety
 
@@ -971,17 +1013,19 @@ The Qwen2.5-7B-abliterated model has had refusal mechanisms removed. **Use only 
 
 # Implementation Readiness
 
-All architectural decisions are finalized:
-- ✅ 5 stack architectures with VRAM budgets
-- ✅ Agent definitions (Supervisor, Intent Classifier, Context Analyzer, VRAM Monitor, Switch Controller)
-- ✅ 6 workflow specifications (Chat, Computer Use, Security, Image Gen, Video Gen, WebUI Dev)
-- ✅ Gradio 6-tab UI with auth, audio, file upload, SQLite persistence
-- ✅ Auto stack switch with manual confirmation
-- ✅ RAG setup with dual BGE+CLIP embedding, reranking, pgvector schema
-- ✅ Critical constraints (UI-TARS + Wan2.1-T2V-14B never simultaneous)
-- ✅ Qwen2.5-Coder-14B added for WebUI development (Stack 5)
+## Spec status
+- ✅ 5-stack architecture, agent roles, workflows, UI/API surface, RAG shape, and safety constraints documented.
+- ⚠️ VRAM figures are estimates until measured on target hardware/runtime.
+- ⚠️ No executable implementation artifacts in repo yet.
 
-**Ready for implementation.**
+## Required before build sign-off
+- [ ] Add implementation skeleton: `app/`, `config/`, `scripts/`, `db/migrations/`, dependency lock, smoke tests.
+- [ ] Validate VRAM peaks (load, generate, switch, 2-user Stack 1 worst case) with >=3 GB headroom for supported states.
+- [ ] Pin model IDs/revisions/licenses/checksums, including RAG embedding/reranker models.
+- [ ] Enforce auth/bind defaults across Gradio + REST; document LAN opt-in.
+- [ ] Add observability: VRAM/latency/error logs, health checks, process supervision, rollback.
+
+**Verdict:** Spec ready for implementation work; **not build-complete**.
 
 ---
 

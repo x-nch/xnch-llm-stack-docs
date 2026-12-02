@@ -1,4 +1,4 @@
-# Architecture — RTX 3090 LLM Stack
+# Architecture — RTX 3090 LLM Stack (5 stacks)
 
 ```mermaid
 graph TB
@@ -29,7 +29,7 @@ graph TB
     end
 
     subgraph S3 ["Stack 3: Thinking Only (1 user)"]
-        Q3[Qwen3-14B port 8080 ~9.0 GB]
+        Q3[Qwen3-14B port 8083 ~9.0 GB]
     end
 
     subgraph S4 ["Stack 4: Media Gen (1 user)"]
@@ -39,13 +39,17 @@ graph TB
         W4[Wan2.1-T2V-14B NF4 onload/offload ~10.5 GB]
     end
 
+    subgraph S5 ["Stack 5: WebUI Dev (1 user)"]
+        C5[Qwen2.5-Coder-14B port 8084 ~12.8 GB]
+    end
+
     subgraph Audio ["CPU Audio all stacks"]
         K[Kokoro-82M TTS ~0.16 GB]
-        W[Whisper-tiny STT ~0.08 GB]
+        Wz[Whisper-tiny STT ~0.08 GB]
     end
 
     subgraph RAG ["RAG Pipeline"]
-        PG[pgvector PostgreSQL BGE + CLIP]
+        PG[pgvector PostgreSQL BGE + CLIP + reranker]
     end
 
     G --> S
@@ -61,48 +65,50 @@ graph TB
     IC --> S2
     IC --> S3
     IC --> S4
+    IC --> S5
 
     CA --> S1
     CA --> S2
     CA --> S3
-    CA --> S4
+    CA --> S5
 
     VM --> S1
     VM --> S2
     VM --> S3
     VM --> S4
+    VM --> S5
 
     SC --> S1
     SC --> S2
     SC --> S3
     SC --> S4
+    SC --> S5
 
     S1 --> O1
     S1 --> U1
     S1 --> SE1
-
     S2 --> SE2
     S2 --> U2
     S2 --> O2
-
     S3 --> Q3
-
     S4 --> O4
     S4 --> U4
     S4 --> F4
     S4 --> W4
+    S5 --> C5
 
     O1 --> K
-    O1 --> W
+    O1 --> Wz
     O1 --> PG
-
     Q3 --> K
-    Q3 --> W
+    Q3 --> Wz
     Q3 --> PG
-
     O4 --> K
-    O4 --> W
+    O4 --> Wz
     O4 --> PG
+    C5 --> K
+    C5 --> Wz
+    C5 --> PG
 
     classDef stack fill:#f1f8e9,stroke:#33691e,stroke-width:2px
     classDef model fill:#fff3e0,stroke:#e65100,stroke-width:2px
@@ -110,9 +116,9 @@ graph TB
     classDef audio fill:#fce4ec,stroke:#880e4f,stroke-width:2px
     classDef rag fill:#eceff1,stroke:#37474f,stroke-width:2px
 
-    class S1,S2,S3,S4 stack
-    class O1,U1,SE1,SE2,U2,O2,Q3,S4_O,S4_U,S4_F,S4_W model
-    class S1_K,S1_W,S2_K,S2_W,S3_K,S3_W,S4_K,S4_W2 audio
+    class S1,S2,S3,S4,S5 stack
+    class O1,U1,SE1,SE2,U2,O2,Q3,O4,U4,F4,W4,C5 model
     class S,SUP,IC,CA,VM,SC agent
+    class K,Wz audio
     class PG rag
 ```
